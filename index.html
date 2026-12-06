@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Slap the Chicken</title>
+<style>
+:root{--bg:#fff4d6;--fg:#3b2a10;--card:#ffe9a8;--accent:#e4572e;--dis:#c9b77a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1d1608;--fg:#ffeec2;--card:#3a2c0f;--accent:#ff7a4d;--dis:#5a4a22;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1d1608;--fg:#ffeec2;--card:#3a2c0f;--accent:#ff7a4d;--dis:#5a4a22;color-scheme:dark}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none;overflow:hidden}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 16px;font-weight:700;background:var(--card)}
+#score{font-size:28px}
+#info{font-size:13px;text-align:right}
+#arena{position:relative;flex:1;min-height:0;touch-action:manipulation;overflow:hidden}
+.animal{position:absolute;font-size:80px;line-height:1;cursor:pointer;transform:translate(-50%,-50%);transition:left .15s,top .15s}
+.animal.hit{animation:wob .25s}
+@keyframes wob{0%{transform:translate(-50%,-50%) rotate(0) scale(1)}30%{transform:translate(-50%,-50%) rotate(-35deg) scale(1.2)}70%{transform:translate(-50%,-50%) rotate(25deg) scale(.9)}100%{transform:translate(-50%,-50%) rotate(0) scale(1)}}
+.pop{position:absolute;font-weight:900;color:var(--accent);pointer-events:none;animation:up .7s forwards;font-size:24px;white-space:nowrap}
+.pop.crit{font-size:34px}
+@keyframes up{from{transform:translate(-50%,0)}to{transform:translate(-50%,-70px);opacity:0}}
+.feather{position:absolute;pointer-events:none;font-size:20px;animation:fl .8s forwards}
+@keyframes fl{to{transform:translate(var(--dx),var(--dy)) rotate(240deg);opacity:0}}
+#shop{background:var(--card);padding:10px;display:grid;grid-template-columns:repeat(2,1fr);gap:8px;height:42%;overflow-y:auto;align-content:start}
+.up{font:inherit;text-align:left;border:2px solid var(--accent);background:var(--bg);color:var(--fg);border-radius:12px;padding:8px 10px;cursor:pointer}
+.up b{display:block;font-size:14px}
+.up small{display:block;opacity:.8}
+.up.no{border-color:var(--dis);opacity:.55;cursor:not-allowed}
+#reset{grid-column:1/-1;font:inherit;font-size:12px;background:none;border:0;color:var(--fg);opacity:.6;cursor:pointer}
+</style>
+</head>
+<body>
+<header><span>🪙 <span id="score">0</span></span><span id="info"></span></header>
+<div id="arena"></div>
+<div id="shop"></div>
+<script>
+const $=id=>document.getElementById(id);
+const arena=$('arena'),shop=$('shop');
+const defs=[
+ {id:'hand',icon:'💪',name:'Strong Hand',desc:'+1 point per slap',base:10,grow:1.5},
+ {id:'farm',icon:'🧑‍🌾',name:'Farmhand',desc:'Slaps once per second for you',base:50,grow:1.6},
+ {id:'luck',icon:'🍀',name:'Lucky Feathers',desc:'+4% golden chicken chance',base:100,grow:1.7,max:9},
+ {id:'gold',icon:'🥇',name:'Golden Glove',desc:'Golden chickens pay +5 more',base:200,grow:1.8},
+ {id:'egg',icon:'🥚',name:'Egg Collector',desc:'+3 coins per second, no slapping needed',base:150,grow:1.55},
+ {id:'crit',icon:'💥',name:'Critical Slap',desc:'+3% chance for a x5 slap',base:300,grow:1.8,max:10},
+ {id:'combo',icon:'🔥',name:'Combo Gloves',desc:'Fast slaps stack +2% per combo hit',base:400,grow:1.9,max:10},
+ {id:'coop',icon:'🏠',name:'Chicken Coop',desc:'Adds 5 Farmhands worth of slaps/sec',base:600,grow:1.7},
+ {id:'espresso',icon:'☕',name:'Espresso',desc:'+25% auto income (slaps and eggs)',base:800,grow:2.1,max:12},
+ {id:'flock',icon:'🐖',name:'Bigger Farm',desc:'+1 animal on screen (pigs, sheep, cows...)',base:500,grow:2.2,max:5},
+ {id:'calm',icon:'🐢',name:'Sleepy Animals',desc:'Animals hop a shorter distance after each slap',base:250,grow:1.9,max:10},
+ {id:'mult',icon:'👊',name:'Boxing Glove',desc:'x2 all points',base:1000,grow:4,max:5}
+];
+const fresh=()=>({score:0,lv:Object.fromEntries(defs.map(d=>[d.id,0]))});
+let S=fresh();
+try{const s=JSON.parse(localStorage.getItem('chickenSave'));if(s&&s.lv){S.score=s.score||0;Object.assign(S.lv,s.lv)}}catch(e){}
+let combo=0,lastHit=0,animals=[];
+const L=id=>S.lv[id];
+const cost=d=>Math.floor(d.base*Math.pow(d.grow,L(d.id)));
+const perSlap=()=>(1+L('hand'))*Math.pow(2,L('mult'));
+const goldVal=()=>(10+5*L('gold'))*Math.pow(2,L('mult'));
+const goldChance=()=>0.08+0.04*L('luck');
+const autoMult=()=>1+0.25*L('espresso');
+const autoRate=()=>((L('farm')+5*L('coop'))*perSlap()+3*L('egg')*Math.pow(2,L('mult')))*autoMult();
+function save(){try{localStorage.setItem('chickenSave',JSON.stringify(S))}catch(e){}}
+function fmt(n){return n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e4?(n/1e3).toFixed(1)+'k':Math.floor(n)}
+function render(){
+  syncAnimals();
+  $('score').textContent=fmt(S.score);
+  $('info').innerHTML=fmt(perSlap())+'/slap'+(autoRate()?' · '+fmt(autoRate())+'/sec':'')+(combo>1?'<br>🔥 combo x'+combo:'');
+  shop.innerHTML='';
+  defs.forEach(d=>{
+    const maxed=d.max&&L(d.id)>=d.max,c=cost(d);
+    const b=document.createElement('button');
+    b.className='up'+((maxed||S.score<c)?' no':'');
+    b.innerHTML='<b>'+d.icon+' '+d.name+' (Lv '+L(d.id)+')</b><small>'+d.desc+'</small><small>'+(maxed?'MAX':'🪙 '+fmt(c))+'</small>';
+    b.onclick=()=>{if(maxed||S.score<c)return;S.score-=c;S.lv[d.id]++;save();render()};
+    shop.appendChild(b);
+  });
+  const r=document.createElement('button');r.id='reset';r.textContent='Reset progress';
+  r.onclick=()=>{if(r.dataset.sure){S=fresh();combo=0;save();render()}else{r.dataset.sure=1;r.textContent='Tap again to confirm reset'}};
+  shop.appendChild(r);
+}
+const KINDS=['🐔','🐖','🐑','🐄','🦆','🐐'];
+function place(a,full){
+  const w=arena.clientWidth,h=arena.clientHeight;
+  const clamp=(v,m,M)=>Math.max(m,Math.min(M,v));
+  if(full||!L('calm')){
+    a.x=60+Math.random()*Math.max(1,w-120);
+    a.y=60+Math.random()*Math.max(1,h-120);
+  }else{
+    const r=Math.pow(0.82,L('calm'));
+    a.x=clamp(a.x+(Math.random()*2-1)*Math.max(40,(w-120)*r),60,Math.max(60,w-60));
+    a.y=clamp(a.y+(Math.random()*2-1)*Math.max(40,(h-120)*r),60,Math.max(60,h-60));
+  }
+  a.golden=Math.random()<goldChance();
+  a.el.style.left=a.x+'px';a.el.style.top=a.y+'px';
+  a.el.textContent=(a.golden&&a.kind==='🐔')?'🐓':a.kind;
+  a.el.style.filter=a.golden?'sepia(1) saturate(6) hue-rotate(5deg)':'none';
+}
+function syncAnimals(){
+  const n=1+L('flock');
+  while(animals.length<n){
+    const el=document.createElement('div');el.className='animal';arena.appendChild(el);
+    const a={el,kind:KINDS[animals.length%KINDS.length],x:0,y:0,golden:false};
+    el.addEventListener('pointerdown',e=>slap(e,a));
+    animals.push(a);place(a,true);
+  }
+  while(animals.length>n)animals.pop().el.remove();
+}
+function pop(x,y,text,feathers,cls){
+  const p=document.createElement('div');p.className='pop '+(cls||'');p.textContent=text;
+  p.style.left=x+'px';p.style.top=y+'px';arena.appendChild(p);setTimeout(()=>p.remove(),700);
+  for(let i=0;i<feathers;i++){
+    const f=document.createElement('div');f.className='feather';f.textContent='🪶';
+    f.style.left=x+'px';f.style.top=y+'px';
+    f.style.setProperty('--dx',(Math.random()*160-80)+'px');
+    f.style.setProperty('--dy',(Math.random()*120-60)+'px');
+    arena.appendChild(f);setTimeout(()=>f.remove(),800);
+  }
+}
+function slap(e,a){
+  e.preventDefault();
+  const now=Date.now();
+  combo=(now-lastHit<900)?combo+1:1;lastHit=now;
+  let pts=a.golden?goldVal():perSlap();
+  pts*=1+Math.min(combo,25)*0.02*L('combo');
+  const isCrit=Math.random()<0.03*L('crit');
+  if(isCrit)pts*=5;
+  pts=Math.floor(pts);
+  S.score+=pts;
+  a.el.classList.remove('hit');void a.el.offsetWidth;a.el.classList.add('hit');
+  const word=isCrit?'CRIT!':['SLAP!','WHAP!','SMACK!','BOK!'][Math.floor(Math.random()*4)];
+  pop(a.x,a.y-40,word+' +'+fmt(pts),isCrit?12:6,isCrit?'crit':'');
+  render();save();
+  setTimeout(()=>place(a,false),120);
+}
+setInterval(()=>{if(combo&&Date.now()-lastHit>900){combo=0;render()}},300);
+setInterval(()=>{
+  const pts=Math.floor(autoRate());
+  if(!pts)return;
+  S.score+=pts;
+  const a0=animals[0];if(a0)pop(a0.x,a0.y-40,'+'+fmt(pts),2);
+  render();save();
+},1000);
+render();
+requestAnimationFrame(()=>animals.forEach(a=>place(a,true)));
+</script>
+</body>
+</html>
